@@ -1,0 +1,38 @@
+name: Guía de TV
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  actions: write
+concurrency: guia
+jobs:
+  guia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python guia.py
+      - name: Publicar en la rama "guia" (siempre una sola versión, para que no crezca)
+        run: |
+          cd salida
+          git init -q -b guia
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Guía actualizada"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" guia
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Que GitHub no la pare por inactividad
+        if: always()
+        continue-on-error: true
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/guia.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
