@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Bajar la guía publicada antes (los días de atrás se van juntando)
+        run: git clone -q --depth 1 -b guia "https://github.com/${GITHUB_REPOSITORY}.git" antes || true
       - run: python guia.py
       - name: Publicar en la rama "guia" (siempre una sola versión, para que no crezca)
         run: |

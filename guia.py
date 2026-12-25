@@ -30,6 +30,9 @@ ALIAS = {'m': 'movistar', 'natgeo': 'nationalgeographic'}
 CYR = dict(zip('абвгдеёжзийклмнопрстуфхцчшщъыьэюя', 'a b v g d e e zh z i y k l m n o p r s t u f h ts ch sh sch _ y _ e yu ya'.replace('_', '').split(' ')))
 
 
+DAYS = 8 * 1440                    # días de atrás que se guardan para la Biblioteca
+
+
 def words(name):
     n = unicodedata.normalize('NFD', name.lower())
     n = re.sub(r'[\u0300-\u036f]', '', n)
@@ -142,8 +145,25 @@ def join(a, b):
     return antes + a[:-1] + ([[fin, corte[0][1]]] if corte else [a[-1]]) + [x for x in b if x[0] > fin]
 
 
-def build(sources, load, now):
-    lo, hi = now - BEFORE, now + AFTER
+def past(files, old, now):
+    """Los días de atrás, para la Biblioteca: lo que traen las fuentes más lo que ya había guardado de antes."""
+    out, lo = [{} for _ in range(SHARDS)], now - DAYS
+    for i in range(SHARDS):
+        new, was = files[i], old[i] if i < len(old) else {}
+        for k in set(new) | set(was):
+            n, w = new.get(k), was.get(k)
+            if isinstance(n, str) or (n is None and isinstance(w, str)):
+                out[i][k] = n or w
+                continue
+            n, w = [x for x in n or [] if x[0] <= now], w if isinstance(w, list) else []
+            l = [x for x in ([y for y in w if not n or y[0] < n[0][0]] + n) if x[0] >= lo]
+            if l:
+                out[i][k] = l
+    return [{k: v for k, v in f.items() if not isinstance(v, str) or v in f} for f in out]
+
+
+def build(sources, load, now, before=None):
+    lo, hi = now - (before or BEFORE), now + AFTER
     chans, near, ok = {}, {}, set()
     with ThreadPoolExecutor(4) as ex:
         raws = list(ex.map(load, [u for _, u in sources]))
@@ -185,10 +205,31 @@ def build(sources, load, now):
 
 if __name__ == '__main__':
     now = int(time.time() // 60)
-    files, ok = build(SOURCES, download, now)
+    raws = {}
+
+    def once(url):                 # cada fuente se baja una sola vez
+        if url not in raws:
+            raws[url] = download(url)
+        return raws[url]
+
+    files, ok = build(SOURCES, once, now)
     missing = {cc for cc, _ in SOURCES if cc != 'md'} - ok
     if missing:                    # mejor conservar la guía anterior que publicar una a medias
         sys.exit(f'Sin guía para: {", ".join(sorted(missing))}. No se publica nada')
+    old = []                       # la guía publicada antes, si el paso anterior la ha bajado
+    for i in range(SHARDS):
+        try:
+            old.append(json.load(open(f'antes/a/{i:02x}.json', encoding='utf-8')))
+        except (OSError, ValueError):
+            old.append({})
+    full, _ = build(SOURCES, once, now, DAYS)                  # aparte, para que la guía de siempre salga igual
+    os.makedirs('salida/a', exist_ok=True)
+    psize = 0
+    for i, f in enumerate(past(full, old, now)):
+        s = json.dumps(f, ensure_ascii=False, separators=(',', ':'))
+        psize += len(s.encode())
+        open(f'salida/a/{i:02x}.json', 'w', encoding='utf-8').write(s)
+    print('días de atrás', psize // 1024, 'KB · por archivo', psize // 1024 // SHARDS, 'KB')
     os.makedirs('salida/g', exist_ok=True)
     size = 0
     for i, f in enumerate(files):
