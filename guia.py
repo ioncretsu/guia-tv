@@ -10,15 +10,17 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-SOURCES = [  # país, dirección. Si un canal está en varias, manda la primera
+SOURCES = [  # país, dirección. Si un canal está en varias, manda la primera y las demás rellenan lo que le falte
     ('es', 'https://raw.githubusercontent.com/davidmuma/EPG_dobleM/master/guiatv.xml.gz'),
     ('es', 'https://epgshare01.online/epgshare01/epg_ripper_ES1.xml.gz'),
     ('es', 'https://iptv-epg.org/files/epg-es.xml.gz'),
     ('ro', 'https://epgshare01.online/epgshare01/epg_ripper_RO1.xml.gz'),
     ('ro', 'https://epgshare01.online/epgshare01/epg_ripper_RO2.xml.gz'),
     ('ro', 'https://iptv-epg.org/files/epg-ro.xml.gz'),
+    ('md', 'https://iptv-epg.org/files/epg-md.xml.gz'),
     ('md', 'https://www.open-epg.com/files/moldova.xml.gz'),
     ('ru', 'https://cdn.epg.one/epg2.xml.gz'),
+    ('ru', 'https://iptvx.one/epg/epg.xml.gz'),
 ]
 BEFORE, AFTER, SHARDS = 4 * 60, 40 * 60, 256   # minutos hacia atrás y hacia delante; número de archivos
 
@@ -31,6 +33,9 @@ CYR = dict(zip('абвгдеёжзийклмнопрстуфхцчшщъыьэю
 def words(name):
     n = unicodedata.normalize('NFD', name.lower())
     n = re.sub(r'[\u0300-\u036f]', '', n)
+    n = re.sub(r'\(\s*-\s*(\d+)\s*\)', r' minus\1 ', n)
+    n = re.sub(r'\(\s*(\+\s*\d+)\s*\)', r' \1 ', n)                               # "(+2)": el mismo canal con otra hora
+    n = re.sub(r'\+\s*0(?!\d)', ' ', n)
     n = re.sub(r'\[[^\]]*\]|\([^)]*\)', ' ', n)
     n = re.sub(r'^\s*(es|esp|ro|rou|ru|rus|md)(\s+(4k|8k|uhd|fhd|hd|sd))?\s*[|:\-]+\s*', '', n)
     n = re.sub(r'\bnat(ional)? geo(graphic)?\b', 'nationalgeographic', n)
@@ -127,12 +132,22 @@ def read(raw, lo, hi):
     return out
 
 
+def join(a, b):
+    """La programación «a» y, por delante y por detrás, lo que le falte de «b»."""
+    ini, fin = a[0][0], a[-1][0]
+    antes = [x for x in b if x[0] < ini]
+    if a[-1][1]:                   # el último no dice cuándo acaba: hasta que empiece el siguiente de «b»
+        return antes + a + [x for x in b if x[0] > fin]
+    corte = [x for x in b if x[0] <= fin][-1:]                                   # lo que «b» está echando cuando «a» se acaba
+    return antes + a[:-1] + ([[fin, corte[0][1]]] if corte else [a[-1]]) + [x for x in b if x[0] > fin]
+
+
 def build(sources, load, now):
     lo, hi = now - BEFORE, now + AFTER
     chans, near, ok = {}, {}, set()
     with ThreadPoolExecutor(4) as ex:
         raws = list(ex.map(load, [u for _, u in sources]))
-    for (cc, url), raw in zip(sources, raws):
+    for turno, ((cc, url), raw) in enumerate(zip(sources, raws)):
         try:
             got = read(raw, lo, hi) if raw else []
         except Exception as e:
@@ -140,10 +155,10 @@ def build(sources, load, now):
             got = []
         same = {}                  # una fuente que repite la misma programación en muchos canales distintos se equivoca
         for names, l in got:
-            same.setdefault(str(l[:6]), set()).add(bare(names[0]))
+            same.setdefault(str(l[:6]), set()).add(re.sub(r'plus\d+|50$', '', bare(names[0])))
         good = [(n, l) for n, l in got if len(same[str(l[:6])]) <= 8]
         print(f'{cc} {len(got):5d} canales, {len(got) - len(good)} descartados por repetidos  {url}', flush=True)
-        got = good
+        got = [([re.sub(r'\[([A-Z]{2})\]', r' \1 ', n) for n in names], l) for names, l in good]      # "TV8 [LT]" y "TV8 [MD]" no son el mismo
         if len(got) > 20:
             ok.add(cc)
         for names, l in got:
@@ -151,14 +166,18 @@ def build(sources, load, now):
                 names = names + [latin(n) for n in names if re.search('[а-яё]', n.lower())]
             for n in names:
                 x = exact(n)
-                if x:
-                    chans.setdefault(f'{cc}:{x}', (loose(n), l, bare(n)))
-    for k, (lo_, _, _) in chans.items():
+                k = f'{cc}:{x}'
+                if x and k not in chans:
+                    chans[k] = (loose(n), l, bare(n), turno)
+                elif x and chans[k][1] is not l:
+                    chans[k] = (chans[k][0], join(chans[k][1], l), *chans[k][2:])
+    for k, (lo_, *_) in chans.items():
         near.setdefault(f'{k[:2]}~{lo_}', []).append(k)
     files = [{} for _ in range(SHARDS)]
-    for k, (l_, l, _) in chans.items():
+    for k, (l_, l, *_) in chans.items():
         files[shard(l_)][k] = l
-    for k, ks in near.items():     # parecido: solo si no hay duda
+    for k, ks in near.items():     # parecido: solo si no hay duda (mirando primero la fuente que manda)
+        ks = [x for x in ks if chans[x][3] == min(chans[y][3] for y in ks)]
         if len({chans[x][2] for x in ks}) == 1 or all(chans[x][1] == chans[ks[0]][1] for x in ks):
             files[shard(k[3:])][k] = ks[0]
     return files, ok

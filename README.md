@@ -1,6 +1,6 @@
 # Guía de TV
 
-Prepara cada 6 horas una guía de programación ligera con guías públicas (España, Rumanía, Moldavia y Rusia).
+Prepara cada 3 horas una guía de programación ligera con guías públicas (España, Rumanía, Moldavia y Rusia).
 No contiene listas, enlaces de canales, usuarios ni contraseñas.
 
 - `guia.py`: descarga las guías y las parte en 256 archivos pequeños.
