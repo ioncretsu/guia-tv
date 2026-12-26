@@ -145,6 +145,19 @@ def join(a, b):
     return antes + a[:-1] + ([[fin, corte[0][1]]] if corte else [a[-1]]) + [x for x in b if x[0] > fin]
 
 
+def rellena(n, w):
+    """Lo nuevo «n»; y de lo guardado antes «w», lo anterior a lo nuevo y lo que caiga en un hueco de más de 5 horas (a veces una fuente pierde días que antes daba)."""
+    if not n:
+        return w
+    out = [y for y in w if y[0] < n[0][0]]
+    for i, x in enumerate(n):
+        out.append(x)
+        fin = n[i + 1][0] if i + 1 < len(n) else None
+        if fin and fin - x[0] > 300:
+            out += [y for y in w if x[0] < y[0] < fin]
+    return out
+
+
 def past(files, old, now):
     """Los días de atrás, para la Biblioteca: lo que traen las fuentes más lo que ya había guardado de antes."""
     out, lo = [{} for _ in range(SHARDS)], now - DAYS
@@ -156,7 +169,7 @@ def past(files, old, now):
                 out[i][k] = n or w
                 continue
             n, w = [x for x in n or [] if x[0] <= now], w if isinstance(w, list) else []
-            l = [x for x in ([y for y in w if not n or y[0] < n[0][0]] + n) if x[0] >= lo]
+            l = [x for x in rellena(n, w) if x[0] >= lo]
             if l:
                 out[i][k] = l
     return [{k: v for k, v in f.items() if not isinstance(v, str) or v in f} for f in out]
